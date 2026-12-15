@@ -1,0 +1,46 @@
+FROM i386/debian:12-slim
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    autotools-dev \
+    byacc \
+    libnsl-dev \
+    libcrypt-dev \
+    busybox-static \
+    util-linux \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /build
+COPY wu-ftpd-2.6.0/ ./
+
+RUN cp /usr/share/misc/config.guess /usr/share/misc/config.sub . \
+    && CC="gcc -Wl,--no-as-needed" \
+       CFLAGS="-m32 -g -O0 -fno-stack-protector -fno-pie -no-pie -z execstack -D_FORTIFY_SOURCE=0" \
+       YACC=byacc \
+       ./configure \
+        --prefix=/usr/local \
+        --with-etc-dir=/etc \
+    && make -j"$(nproc)" YACC=byacc LIBS="-lcrypt -lnsl -lsupport -lresolv" \
+        && install -m 0755 src/ftpd /usr/local/sbin/in.ftpd
+    
+RUN useradd --system --home-dir /srv/ftp --shell /usr/sbin/nologin --no-create-home ftp \
+    && mkdir -p /srv/ftp/bin /srv/ftp/upload \
+    && cp /bin/busybox /srv/ftp/bin/ls \
+    && chown root:root /srv/ftp \
+    && chmod 0755 /srv/ftp \
+    && chown -R ftp:ftp /srv/ftp/upload \
+    && chmod 0777 /srv/ftp/upload \
+    && printf '%s\n' \
+        'class all anonymous *' \
+        'passwd-check none' \
+        'log commands anonymous' \
+        'log transfers anonymous inbound,outbound' \
+        'upload /srv/ftp * no' \
+        'upload /srv/ftp /upload yes ftp ftp 0666 dirs 0777' \
+        'passive address 127.0.0.1 0.0.0.0/0' \
+        'passive ports 0.0.0.0/0 30000 30009' \
+        > /etc/ftpaccess
+
+EXPOSE 21 30000-30009
+
+CMD ["sleep", "infinity"]
